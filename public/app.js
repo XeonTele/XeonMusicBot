@@ -49,10 +49,12 @@
     token: 0,
     repeat: false,
     autoplay: true,
-    telegramSentId: null
+    telegramSentId: null,
+    destinationChatId: null,
+    destinationLabel: "Private chat"
   };
 
-  var auth = { token: null, ready: null, guest: false };
+  var auth = { token: null, ready: null, guest: false, userId: null };
   var lib = { likes: [], history: [], playlists: [] };
   var libSaveTimer = null;
   var viewItems = [];
@@ -110,6 +112,8 @@
           var data = await res.json();
           auth.token = data.token || null;
           auth.guest = !data.token;
+          auth.userId = data.user && data.user.id ? data.user.id : null;
+          restoreDestinationPreference();
           return true;
         }
       } catch (_) {}
@@ -142,6 +146,22 @@
 
   function tokenQuery() {
     return auth.token ? "t=" + encodeURIComponent(auth.token) : "";
+  }
+
+  function destinationPreferenceKey() {
+    return auth.userId ? "musify_output_" + String(auth.userId) : null;
+  }
+
+  function restoreDestinationPreference() {
+    var key = destinationPreferenceKey();
+    if (!key) return;
+    try {
+      var saved = window.localStorage.getItem(key);
+      if (saved && /^-\d{3,20}$/.test(saved)) {
+        player.destinationChatId = saved;
+        player.destinationLabel = "Group";
+      }
+    } catch (_) {}
   }
 
   function compactItem(item) {
@@ -408,11 +428,20 @@
       var queue = player.playlist.slice(player.index + 1);
       var res = await api("/send", {
         method: "POST",
-        body: { item: compactItem(item), queue: queue.map(compactItem) }
+        body: { item: compactItem(item), queue: queue.map(compactItem), chatId: player.destinationChatId }
       });
       if (!res.ok) {
         player.telegramSentId = null;
-        if (res.status === 409) {
+        var failure = await res.json().catch(function () { return {}; });
+        if (failure.error === "group_admin_required") {
+          showToast("You must be a group admin to send there", "warning");
+        } else if (failure.error === "group_not_available") {
+          showToast("That group is no longer available", "warning");
+        } else if (failure.error === "bot_cannot_post") {
+          showToast("Add the bot or allow it to post in that group", "warning");
+        } else if (res.status === 409 && player.destinationChatId) {
+          showToast("Telegram could not send audio to the selected group", "warning");
+        } else if (res.status === 409) {
           showToast("Start the bot in your private chat first", "warning");
         } else if (res.status === 403) {
           showToast("Open this app from Telegram to sync playback", "warning");
@@ -432,7 +461,7 @@
       var queue = player.playlist.slice(player.index + 1);
       var res = await api("/status", {
         method: "POST",
-        body: { state: state, item: compactItem(item), queue: queue.map(compactItem) }
+        body: { state: state, item: compactItem(item), queue: queue.map(compactItem), chatId: player.destinationChatId }
       });
       if (!res.ok) {
         showToast("Telegram playback status couldn't update", "warning");
@@ -445,13 +474,86 @@
   async function stopPlayback() {
     closePlayer();
     try {
-      var res = await api("/stop", { method: "POST", body: {} });
+      var res = await api("/stop", { method: "POST", body: { chatId: player.destinationChatId } });
       if (!res.ok) {
         showToast("Website stopped; Telegram status couldn't update", "warning");
       }
     } catch (_) {
       showToast("Website stopped; Telegram status couldn't update", "warning");
     }
+  }
+
+  function selectDestination(chatId, label) {
+    player.destinationChatId = chatId ? String(chatId) : null;
+    player.destinationLabel = label || "Private chat";
+    if (player.dom && player.dom.destination) {
+      player.dom.destination.textContent = player.destinationLabel;
+    }
+    var key = destinationPreferenceKey();
+    if (key) {
+      try {
+        if (player.destinationChatId) {
+          window.localStorage.setItem(key, player.destinationChatId);
+        } else {
+          window.localStorage.removeItem(key);
+        }
+      } catch (_) {}
+    }
+    closeSheet();
+    if (player.item && player.audio) {
+      player.telegramSentId = null;
+      syncTelegramPlayback(player.item);
+    }
+  }
+
+  function openDestinationSheet() {
+    openSheet("Play to", function (body) {
+      var privateChat = document.createElement("button");
+      privateChat.type = "button";
+      privateChat.className = "sheet-action";
+      privateChat.textContent = "Private chat — only me";
+      privateChat.addEventListener("click", function () {
+        selectDestination(null, "Private chat");
+      });
+      body.appendChild(privateChat);
+
+      var loading = document.createElement("div");
+      loading.className = "empty-state";
+      loading.textContent = "Checking groups where you are an admin...";
+      body.appendChild(loading);
+
+      (async function () {
+        try {
+          var res = await api("/groups");
+          var data = res.ok ? await res.json() : null;
+          if (!res.ok) {
+            loading.textContent = "Could not load eligible groups.";
+            return;
+          }
+          var groups = data && Array.isArray(data.groups) ? data.groups : [];
+          loading.remove();
+          if (groups.length === 0) {
+            var empty = document.createElement("div");
+            empty.className = "empty-state";
+            empty.textContent = "No eligible groups found. Add the bot to a group, then open the Mini App from that group.";
+            body.appendChild(empty);
+            return;
+          }
+          groups.forEach(function (group) {
+            var option = document.createElement("button");
+            option.type = "button";
+            option.className = "sheet-action";
+            option.textContent = group.title || group.username || group.id;
+            option.addEventListener("click", function () {
+              selectDestination(group.id, group.title || "Group");
+            });
+            body.appendChild(option);
+          });
+        } catch (_) {
+          loading.textContent = "Could not load eligible groups.";
+        }
+      })();
+    });
   }
 
   function openUpNext() {
@@ -1255,6 +1357,7 @@
           '<button class="pill" id="pillLyrics" aria-label="Lyrics">' + ICONS.lyrics + '<span>Lyrics</span></button>' +
           '<button class="pill" id="pillList" aria-label="Add to playlist">' + ICONS.plus + '<span>Playlist</span></button>' +
           '<button class="pill" id="pillQueue" aria-label="Show Up Next">' + ICONS.queue + '<span>Up Next</span></button>' +
+          '<button class="pill" id="pillOutput" aria-label="Choose Telegram destination"><span>Private chat</span></button>' +
           '<button class="pill" id="pillShare" aria-label="Share">' + ICONS.share + '<span>Share</span></button>' +
           '<button class="pill" id="pillAuto" aria-label="Autoplay">' + ICONS.auto + '<span>Auto</span></button>' +
           '<button class="pill" id="pillSimilar" aria-label="Similar tracks">' + ICONS.note + '<span>Similar</span></button>' +
@@ -1280,14 +1383,17 @@
       next: el.querySelector("#playerNext"),
       download: el.querySelector("#playerDownload"),
       pillLike: el.querySelector("#pillLike"),
-      pillAuto: el.querySelector("#pillAuto")
+      pillAuto: el.querySelector("#pillAuto"),
+      destination: el.querySelector("#pillOutput span")
     };
+    player.dom.destination.textContent = player.destinationLabel;
 
     player.dom.pillAuto.classList.toggle("active", player.autoplay);
     player.dom.pillLike.addEventListener("click", function () { toggleLike(player.item); });
     el.querySelector("#pillLyrics").addEventListener("click", function () { openLyrics(player.item); });
     el.querySelector("#pillList").addEventListener("click", function () { openPlaylistSheet(player.item); });
     el.querySelector("#pillQueue").addEventListener("click", openUpNext);
+    el.querySelector("#pillOutput").addEventListener("click", openDestinationSheet);
     el.querySelector("#pillShare").addEventListener("click", function () {
       if (player.item) shareItems(player.item.name || "a song", [player.item]);
     });

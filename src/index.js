@@ -7,6 +7,7 @@ const createApp = require("./app");
 const path = require("path");
 const sessions = require("./state/sessions");
 const users = require("./state/users");
+const groupChats = require("./state/groupChats");
 const mongoStore = require("./state/mongoStore");
 const admin = require("./handlers/commands/admin");
 
@@ -17,7 +18,12 @@ async function registerWebhook(bot) {
   }
   try {
     const webhookUrl = config.publicUrl + config.webhookPath;
-    await bot.setWebHook(webhookUrl, { max_connections: 40, drop_pending_updates: true, secret_token: config.webhookSecret });
+    await bot.setWebHook(webhookUrl, {
+      max_connections: 40,
+      drop_pending_updates: true,
+      secret_token: config.webhookSecret,
+      allowed_updates: ["message", "callback_query", "inline_query", "my_chat_member"]
+    });
     // Do not log the full URL: it contains the webhook secret.
     console.log("[musicbot] webhook registered at " + config.publicUrl + config.webhookPrefix + "/<secret>");
     console.log("[musicbot-mini] mini app available at " + config.publicUrl + config.miniAppPath);
@@ -66,6 +72,7 @@ function installShutdown(server) {
     console.log("[musicbot] " + signal + " received, shutting down");
     sessions.stopPruner();
     users.flush();
+    groupChats.flush();
     mongoStore.close().catch(function () {});
     const forceExit = setTimeout(function () {
       process.exit(1);
@@ -111,6 +118,7 @@ async function bootstrap() {
   });
 
   users.init(path.join(config.dataDir, "musify-data.json"));
+  groupChats.init(path.join(config.dataDir, "known-groups.json"));
   console.log("[musicbot] user store ready, " + users.userCount() + " users loaded");
 
   // Queue + playlist persistence (fail-open: off when MONGODB_URI is unset).

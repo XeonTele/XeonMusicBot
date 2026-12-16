@@ -108,7 +108,7 @@ Mini App (v2.2.0) — soft UI with a floating glass header and floating action b
 | Similar and autoplay | A Similar button loads tracks like the one playing; autoplay uses real recommendations first |
 | Library | Liked songs, recently played, and playlists, stored per user on the server |
 | Share | Share a track or playlist with a link; the receiver opens it in the Mini App and can save it |
-| Telegram sync | Starting a track sends it to the user's private bot chat and mirrors current/Up Next/paused/stopped status in one message. Telegram cannot remotely stop audio already sent |
+| Telegram sync | Starting a track sends it to the selected private chat or eligible group and mirrors current/Up Next/paused/stopped status in one message. Group destinations are shown only for groups the bot has seen where the user is an admin and the bot can send audio. Telegram cannot remotely stop audio already sent |
 | Auth | Telegram `initData` is verified and a 12-hour session token is issued; all `/api/mini/*` routes except `/config` and `/session` need it |
 | Truthful status | Live uptime and upstream health derived from recent calls, not a hardcoded claim |
 
@@ -333,20 +333,21 @@ Every non-command text message is routed in this order: bare number → pick fro
 |:---|:---|:---|
 | GET | `/api/mini/config` | Public. Returns `authRequired` and the bot username |
 | POST | `/api/mini/session` | Public. Body `{ initData }`. Verifies Telegram data and returns a session token |
+| GET | `/api/mini/groups` | Lists previously seen groups where the caller is an admin and the bot can send audio |
 | GET | `/api/mini/search?q=` | Proxied search. `502` with `upstream_unavailable` when the music API is down |
 | GET | `/api/mini/trending` | Proxied trending feed |
 | GET | `/api/mini/similar/:id` | Tracks similar to one track |
 | GET | `/api/mini/lyrics?artist=&title=` | Proxied lyrics |
 | GET | `/api/mini/prepare?ids=a,b,c` | Starts server-side downloads for up to 5 track IDs; returns `{ states: { id: "loading" \| "ready" \| "failed" } }`. Safe to poll |
 | GET | `/api/mini/stream/<id>` | Same-origin audio stream from the server cache with `Range` support. Waits for an in-flight download, `502` when it failed, `413` when over the size limit. `?download=1&name=&artist=` adds a download filename |
-| POST | `/api/mini/send` | Sends the selected track to the caller's own chat and updates the current/Up Next status message. `409` when the user has not started the bot |
-| POST | `/api/mini/status` | Updates the user's private status message to playing or paused |
-| POST | `/api/mini/stop` | Updates the status message after website playback stops; cannot stop audio already sent by Telegram |
+| POST | `/api/mini/send` | Sends the selected track to the caller's private chat by default; optional `chatId` selects a group and is revalidated for every request |
+| POST | `/api/mini/status` | Updates the selected destination's status message to playing or paused |
+| POST | `/api/mini/stop` | Updates the selected destination's status message after website playback stops; cannot stop audio already sent by Telegram |
 | GET, PUT | `/api/mini/library` | Liked songs, history, and playlists of the caller |
 | POST | `/api/mini/share` | Creates a share link for a track list |
 | GET | `/api/mini/share/<code>` | Reads a shared list |
 
-Every route below `/session` needs the token in the `X-Mini-Token` header or the `t` query parameter (audio and downloads use the query form). That is 15 Mini App route handlers and 6 server routes.
+Every route below `/session` needs the token in the `X-Mini-Token` header or the `t` query parameter (audio and downloads use the query form). That is 16 Mini App route handlers and 6 server routes.
 
 Example:
 
@@ -517,6 +518,8 @@ Send `/setinline` and choose your bot. BotFather asks for the placeholder text s
 ### 4. Groups (optional)
 
 Under **Bot Settings** then **Group Privacy**, turn privacy off if you want shortcuts and number replies to work in groups. Leave it on if the bot should only respond to slash commands there.
+
+To select a group in the Mini App, add the bot to the group or run `/app` there so the bot can associate your Telegram account with that group. You must be a group administrator, and the bot must be able to send audio. The Mini App rechecks both permissions before every send or status update.
 
 ### 5. Profile text
 

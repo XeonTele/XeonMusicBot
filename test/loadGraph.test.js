@@ -8,6 +8,7 @@ const assert = require("node:assert/strict");
 const stubs = require("./support/stubs");
 
 const registrations = { onText: [], on: [] };
+let registeredHandlers = [];
 const staticCalls = [];
 const useCalls = [];
 const routeOrder = [];
@@ -85,6 +86,7 @@ const modules = [
   "../src/services/streamCache",
   "../src/services/broadcast",
   "../src/state/users",
+  "../src/state/groupChats",
   "../src/state/mongoStore",
   "../src/copy/adminMessages",
   "../src/handlers/commands/admin",
@@ -117,9 +119,29 @@ test("the bot registers every command, message, callback and inline handler", fu
   const events = registrations.on.map(function (entry) {
     return entry.event;
   });
+  registeredHandlers = registrations.on.slice();
   ["message", "callback_query", "inline_query", "webhook_error", "document", "my_chat_member"].forEach(function (event) {
     assert.ok(events.indexOf(event) !== -1, event);
   });
+});
+
+test("the bot records group users and removes groups when it leaves", async function () {
+  const groupChats = require("../src/state/groupChats");
+  groupChats.init(null);
+  const messageHandler = registeredHandlers.filter(function (entry) { return entry.event === "message"; })[0].handler;
+  const memberHandler = registeredHandlers.filter(function (entry) { return entry.event === "my_chat_member"; })[0].handler;
+
+  messageHandler({ chat: { id: -1001234567890, type: "supergroup", title: "Music group" }, from: { id: 42 } });
+  await new Promise(function (resolve) { setImmediate(resolve); });
+  assert.equal(groupChats.listForUser(42)[0].title, "Music group");
+
+  memberHandler({
+    chat: { id: -1001234567890, type: "supergroup", title: "Music group" },
+    from: { id: 42 },
+    new_chat_member: { status: "left" }
+  });
+  await new Promise(function (resolve) { setImmediate(resolve); });
+  assert.deepEqual(groupChats.listForUser(42), []);
 });
 
 test("command patterns match exactly the intended messages", function () {

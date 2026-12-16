@@ -9,12 +9,14 @@ const streamCache = require("../services/streamCache");
 const byteRange = require("../lib/byteRange");
 const telegramAuth = require("../lib/telegramAuth");
 const librarySanitizer = require("../lib/library");
+const groupChats = require("../state/groupChats");
 const users = require("../state/users");
 const TtlCache = require("../lib/ttlCache");
 const { createLimiter } = require("../lib/limiter");
 
 const ID_PATTERN = librarySanitizer.ID_PATTERN;
 const MAX_PREPARE_IDS = 5;
+const MAX_GROUP_OPTIONS = 20;
 const SESSION_TTL_MS = 12 * 3600 * 1000;
 
 function serializeItem(item) {
@@ -37,6 +39,53 @@ function createMiniRouter(bot) {
   const statusLimiter = createLimiter({ windowMs: 60000, max: 60 });
   const lyricsCache = new TtlCache({ ttlMs: 600000, maxEntries: 100 });
   const playbackStatusMessages = new Map();
+
+  function isAdminMember(member) {
+    return member && (member.status === "creator" || member.status === "administrator");
+  }
+
+  function canBotPost(member) {
+    if (!member || member.status === "left" || member.status === "kicked") {
+      return false;
+    }
+    return member.status !== "restricted" ||
+      (member.can_send_messages === true && member.can_send_audios === true);
+  }
+
+  async function resolveDestination(userId, requestedChatId) {
+    if (requestedChatId === null || requestedChatId === undefined || requestedChatId === "") {
+      return { ok: true, chatId: userId };
+    }
+    const id = String(requestedChatId);
+    if (!/^-\d{3,20}$/.test(id)) {
+      return { ok: false, status: 400, error: "bad_destination" };
+    }
+    const group = groupChats.listForUser(userId).filter(function (entry) {
+      return entry.id === id;
+    })[0];
+    if (!group) {
+      return { ok: false, status: 403, error: "group_not_available" };
+    }
+    if (typeof bot.getMe !== "function" || typeof bot.getChatMember !== "function") {
+      console.error("[musicbot-mini] Telegram group membership checks are unavailable");
+      return { ok: false, status: 502, error: "group_check_unavailable" };
+    }
+    try {
+      const me = await bot.getMe();
+      const userMember = await bot.getChatMember(id, userId);
+      if (!isAdminMember(userMember)) {
+        return { ok: false, status: 403, error: "group_admin_required" };
+      }
+      const botMember = await bot.getChatMember(id, me.id);
+      if (!canBotPost(botMember)) {
+        return { ok: false, status: 409, error: "bot_cannot_post" };
+      }
+      return { ok: true, chatId: id, group: group };
+    } catch (err) {
+      console.error("[musicbot-mini] group access check failed", err.message);
+      return { ok: false, status: 502, error: "group_check_failed" };
+    }
+  }
 
   function rateLimited(limiter) {
     return function (req, res, next) {
@@ -131,6 +180,39 @@ function createMiniRouter(bot) {
 
   router.use(authenticate);
   router.use(rateLimited(generalLimiter));
+
+  router.get("/groups", async function (req, res) {
+    if (!req.miniUser.id) {
+      res.status(403).json({ groups: [], error: "login_required" });
+      return;
+    }
+    try {
+      const knownGroups = groupChats.listForUser(req.miniUser.id).slice(0, MAX_GROUP_OPTIONS);
+      if (knownGroups.length === 0) {
+        res.json({ groups: [] });
+        return;
+      }
+      const me = typeof bot.getMe === "function" ? await bot.getMe() : null;
+      if (!me || typeof bot.getChatMember !== "function") {
+        console.error("[musicbot-mini] Telegram group membership checks are unavailable");
+        res.status(502).json({ groups: [], error: "group_check_unavailable" });
+        return;
+      }
+      const eligible = [];
+      for (let i = 0; i < knownGroups.length; i++) {
+        const group = knownGroups[i];
+        const userMember = await bot.getChatMember(group.id, req.miniUser.id);
+        const botMember = await bot.getChatMember(group.id, me.id);
+        if (isAdminMember(userMember) && canBotPost(botMember)) {
+          eligible.push(group);
+        }
+      }
+      res.json({ groups: eligible });
+    } catch (err) {
+      console.error("[musicbot-mini] group list failed", err.message);
+      res.status(502).json({ groups: [], error: "group_list_failed" });
+    }
+  });
 
   router.get("/search", rateLimited(searchLimiter), async function (req, res) {
     try {
@@ -265,6 +347,11 @@ function createMiniRouter(bot) {
     }
     const queue = librarySanitizer.cleanItems(req.body && req.body.queue, 10);
     try {
+      const destination = await resolveDestination(req.miniUser.id, req.body && req.body.chatId);
+      if (!destination.ok) {
+        res.status(destination.status).json({ error: destination.error });
+        return;
+      }
       const audio = await streamCache.getAudio(item.id);
       if (!audio.ok) {
         res.status(audio.reason === "too_large" ? 413 : 502).json({ error: audio.reason });
@@ -272,13 +359,13 @@ function createMiniRouter(bot) {
       }
       const filename = trackLib.buildTrackFilename(item.name, item.artist, trackLib.extensionForContentType(audio.contentType));
       await bot.sendAudio(
-        req.miniUser.id,
+        destination.chatId,
         audio.buffer,
         { title: item.name, performer: item.artist },
         { filename: filename, contentType: audio.contentType }
       );
       users.recordPlay();
-      await updatePlaybackStatus(req.miniUser.id, item, queue, "playing");
+      await updatePlaybackStatus(destination.chatId, item, queue, "playing");
       res.json({ ok: true });
     } catch (err) {
       const code = err && err.response && err.response.body ? err.response.body.error_code : 0;
@@ -295,7 +382,12 @@ function createMiniRouter(bot) {
       return;
     }
     try {
-      await updatePlaybackStatus(req.miniUser.id, null, [], "stopped");
+      const destination = await resolveDestination(req.miniUser.id, req.body && req.body.chatId);
+      if (!destination.ok) {
+        res.status(destination.status).json({ error: destination.error });
+        return;
+      }
+      await updatePlaybackStatus(destination.chatId, null, [], "stopped");
       res.json({ ok: true });
     } catch (err) {
       console.error("[musicbot-mini] playback stop status failed", err.message);
@@ -318,7 +410,12 @@ function createMiniRouter(bot) {
     }
     const queue = librarySanitizer.cleanItems(req.body && req.body.queue, 10);
     try {
-      await updatePlaybackStatus(req.miniUser.id, item, queue, state);
+      const destination = await resolveDestination(req.miniUser.id, req.body && req.body.chatId);
+      if (!destination.ok) {
+        res.status(destination.status).json({ error: destination.error });
+        return;
+      }
+      await updatePlaybackStatus(destination.chatId, item, queue, state);
       res.json({ ok: true });
     } catch (err) {
       console.error("[musicbot-mini] playback status update failed", err.message);

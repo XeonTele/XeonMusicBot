@@ -48,6 +48,7 @@ stubs.installStubs({ axios: axiosStub.module, express: fakeExpress });
 
 const createMiniRouter = require("../src/routes/mini");
 const users = require("../src/state/users");
+const groupChats = require("../src/state/groupChats");
 const telegramAuth = require("../src/lib/telegramAuth");
 const config = require("../src/config");
 
@@ -97,6 +98,7 @@ async function login(router, user) {
 
 test.beforeEach(function () {
   users.reset();
+  groupChats.init(null);
   config.miniRequireAuth = true;
 });
 
@@ -184,6 +186,65 @@ test("send delivers the audio to the caller's own chat only", async function () 
 
   const bad = await invoke(router, "post", "/send", { headers: headers, body: { id: "bad id" } });
   assert.equal(bad.statusCode, 400);
+});
+
+test("groups lists only known groups where the user is admin and the bot can post", async function () {
+  const bot = createMockBot();
+  bot.getMe = async function () { return { id: 900 }; };
+  bot.getChatMember = async function (chatId, userId) {
+    if (userId === 42) return { status: chatId === "-1001234567890" ? "administrator" : "member" };
+    return { status: "member" };
+  };
+  groupChats.record({ id: -1001234567890, type: "supergroup", title: "Music group" }, 42);
+  groupChats.record({ id: -1001234567891, type: "supergroup", title: "Other group" }, 42);
+  groupChats.record({ id: -1001234567891, type: "supergroup", title: "Other group" }, 77);
+  const router = createMiniRouter(bot);
+  const headers = await login(router, { id: 42, first_name: "R" });
+
+  const res = await invoke(router, "get", "/groups", { headers: headers });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.groups.map(function (group) { return group.id; }), ["-1001234567890"]);
+});
+
+test("group send rechecks admin and bot audio permissions", async function () {
+  const bot = createMockBot();
+  let userIsAdmin = true;
+  let botCanSend = true;
+  bot.getMe = async function () { return { id: 900 }; };
+  bot.getChatMember = async function (chatId, userId) {
+    if (userId === 42) return { status: userIsAdmin ? "administrator" : "member" };
+    return botCanSend ? { status: "administrator" } : { status: "restricted", can_send_messages: true, can_send_audios: false };
+  };
+  groupChats.record({ id: -1001234567890, type: "supergroup", title: "Music group" }, 42);
+  const router = createMiniRouter(bot);
+  const headers = await login(router, { id: 42, first_name: "R" });
+  const body = { item: { id: "1", name: "Guzarish" }, chatId: "-1001234567890" };
+
+  const sent = await invoke(router, "post", "/send", { headers: headers, body: body });
+  assert.equal(sent.statusCode, 200);
+  assert.equal(bot.named("sendAudio")[0].args[0], "-1001234567890");
+  const paused = await invoke(router, "post", "/status", {
+    headers: headers,
+    body: { state: "paused", item: body.item, queue: [], chatId: body.chatId }
+  });
+  const stopped = await invoke(router, "post", "/stop", { headers: headers, body: { chatId: body.chatId } });
+  assert.equal(paused.statusCode, 200);
+  assert.equal(stopped.statusCode, 200);
+  assert.equal(bot.named("sendMessage")[0].args[0], "-1001234567890");
+  assert.equal(bot.named("editMessageText")[0].args[1].chat_id, "-1001234567890");
+  assert.equal(bot.named("editMessageText")[1].args[1].chat_id, "-1001234567890");
+
+  userIsAdmin = false;
+  const deniedAdmin = await invoke(router, "post", "/send", { headers: headers, body: body });
+  assert.equal(deniedAdmin.statusCode, 403);
+  assert.equal(deniedAdmin.body.error, "group_admin_required");
+
+  userIsAdmin = true;
+  botCanSend = false;
+  const deniedAudio = await invoke(router, "post", "/send", { headers: headers, body: body });
+  assert.equal(deniedAudio.statusCode, 409);
+  assert.equal(deniedAudio.body.error, "bot_cannot_post");
+  assert.equal(bot.named("sendAudio").length, 1);
 });
 
 test("web stop updates the user's existing private playback status message", async function () {

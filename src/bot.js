@@ -7,6 +7,7 @@ const callbacks = require("./handlers/callbacks");
 const plainText = require("./handlers/plainText");
 const inline = require("./handlers/inline");
 const users = require("./state/users");
+const groupChats = require("./state/groupChats");
 
 function guard(handler) {
   return function () {
@@ -93,13 +94,26 @@ function createBot() {
   }));
 
   bot.on("message", guard(function (msg) {
-    if (msg.chat && msg.chat.type === "private") {
+    if (msg.chat && (msg.chat.type === "group" || msg.chat.type === "supergroup")) {
+      groupChats.record(msg.chat, msg.from && msg.from.id);
+    } else if (msg.chat && msg.chat.type === "private") {
       users.touch(msg.from);
     }
   }));
 
   bot.on("my_chat_member", guard(function (update) {
-    if (!update || !update.chat || update.chat.type !== "private" || !update.new_chat_member) {
+    if (!update || !update.chat || !update.new_chat_member) {
+      return;
+    }
+    if (update.chat.type === "group" || update.chat.type === "supergroup") {
+      if (update.new_chat_member.status === "kicked" || update.new_chat_member.status === "left") {
+        groupChats.remove(update.chat.id);
+      } else {
+        groupChats.record(update.chat, update.from && update.from.id);
+      }
+      return;
+    }
+    if (update.chat.type !== "private") {
       return;
     }
     if (update.new_chat_member.status === "kicked") {
