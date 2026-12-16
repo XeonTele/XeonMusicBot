@@ -108,6 +108,59 @@ test("search falls back to RabbitAPI when the standard API has no results", asyn
   assert.equal(musicApi.buildDownloadUrl("starboy-1"), "https://rabbitapi.zone.id/media/starboy.mp3");
 });
 
+test("download retries with a refreshed RabbitAPI URL after a 404", async function () {
+  let playCalls = 0;
+  let oldUrlCalls = 0;
+  setRoutes(
+    {
+      match: function (url) { return url === "/api/search"; },
+      respond: async function () { throw stubs.httpError(404); }
+    },
+    {
+      match: function (url) { return url === "/api/play"; },
+      respond: async function () {
+        playCalls += 1;
+        return {
+          data: {
+            status: true,
+            result: {
+              title: "Starboy",
+              videoId: "starboy-1",
+              duration: "3:51",
+              thumbnail: "https://rabbitapi.zone.id/media/cover.jpg",
+              url: playCalls === 1
+                ? "https://rabbitapi.zone.id/media/stale.mp3"
+                : "https://rabbitapi.zone.id/media/fresh.mp3",
+              author: { name: "The Weeknd" }
+            }
+          }
+        };
+      }
+    },
+    {
+      match: function (url) { return url === "https://rabbitapi.zone.id/media/stale.mp3"; },
+      respond: async function () {
+        oldUrlCalls += 1;
+        throw stubs.httpError(404);
+      }
+    },
+    {
+      match: function (url) { return url === "https://rabbitapi.zone.id/media/fresh.mp3"; },
+      respond: async function () {
+        return { data: Buffer.from("audio"), headers: { "content-type": "audio/mpeg" } };
+      }
+    }
+  );
+
+  const searched = await musicApi.search("starboy");
+  assert.equal(searched.items[0].id, "starboy-1");
+  const downloaded = await musicApi.downloadAudioBuffer("starboy-1");
+  assert.equal(downloaded.ok, true);
+  assert.equal(downloaded.buffer.toString(), "audio");
+  assert.equal(playCalls, 2);
+  assert.equal(oldUrlCalls, 1);
+});
+
 test("search maps a 404 to an empty successful result", async function () {
   setRoutes({ match: function () { return true; }, respond: async function () { throw stubs.httpError(404); } });
   const result = await musicApi.search("zzzz");

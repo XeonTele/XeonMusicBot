@@ -22,6 +22,7 @@ const rabbitHttp = axios.create({
 
 const health = { lastOkAt: 0, lastErrorAt: 0, lastOutcome: null };
 const playUrls = new Map();
+const playQueries = new Map();
 const PLAY_URL_MAX_ENTRIES = 500;
 
 function markOk() {
@@ -76,6 +77,14 @@ function rememberPlayUrl(id, url) {
   }
 }
 
+function rememberPlayQuery(id, query) {
+  playQueries.delete(id);
+  playQueries.set(id, query);
+  while (playQueries.size > PLAY_URL_MAX_ENTRIES) {
+    playQueries.delete(playQueries.keys().next().value);
+  }
+}
+
 function getPlayUrl(id) {
   const key = String(id);
   const url = playUrls.get(key);
@@ -121,6 +130,7 @@ async function searchRabbitApi(query, httpClient, baseUrl) {
     return { ok: true, items: [] };
   }
   rememberPlayUrl(id, url);
+  rememberPlayQuery(id, query);
   return {
     ok: true,
     items: [{
@@ -253,17 +263,39 @@ function buildDownloadUrl(songId) {
 
 async function downloadAudioBuffer(songId) {
   try {
-    const url = buildDownloadUrl(songId);
+    let url = buildDownloadUrl(songId);
     if (!url) {
       console.error("[musicbot] RabbitAPI audio URL is not cached; search for the track again");
       return { ok: false, reason: "failed" };
     }
-    const res = await axios.get(url, {
-      responseType: "arraybuffer",
-      timeout: 60000,
-      maxContentLength: config.maxAudioBytes,
-      maxBodyLength: config.maxAudioBytes
-    });
+    let res;
+    try {
+      res = await axios.get(url, {
+        responseType: "arraybuffer",
+        timeout: 60000,
+        maxContentLength: config.maxAudioBytes,
+        maxBodyLength: config.maxAudioBytes
+      });
+    } catch (err) {
+      const is404 = err && err.response && err.response.status === 404;
+      const query = playQueries.get(String(songId));
+      if (!is404 || !query) {
+        throw err;
+      }
+      const baseUrl = config.musicApiMode === "rabbitapi" ? config.apiBase : config.rabbitApiBase;
+      const httpClient = config.musicApiMode === "rabbitapi" ? http : rabbitHttp;
+      const refreshed = await searchRabbitApi(query, httpClient, baseUrl);
+      url = refreshed.items.length > 0 ? getPlayUrl(String(songId)) : "";
+      if (!url) {
+        throw err;
+      }
+      res = await axios.get(url, {
+        responseType: "arraybuffer",
+        timeout: 60000,
+        maxContentLength: config.maxAudioBytes,
+        maxBodyLength: config.maxAudioBytes
+      });
+    }
     const contentType = res.headers && res.headers["content-type"] ? res.headers["content-type"] : "audio/mpeg";
     const buffer = Buffer.isBuffer(res.data) ? res.data : Buffer.from(res.data);
     if (buffer.length === 0 || /json|html|text/i.test(contentType)) {
