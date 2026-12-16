@@ -75,6 +75,39 @@ test("search treats a non-array body as no results", async function () {
   assert.deepEqual(result, { ok: true, items: [] });
 });
 
+test("search falls back to RabbitAPI when the standard API has no results", async function () {
+  setRoutes(
+    {
+      match: function (url) { return url === "/api/search"; },
+      respond: async function () { throw stubs.httpError(404); }
+    },
+    {
+      match: function (url) { return url === "/api/play"; },
+      respond: async function (url, options) {
+        assert.deepEqual(options.params, { q: "starboy" });
+        return {
+          data: {
+            status: true,
+            result: {
+              title: "Starboy",
+              videoId: "starboy-1",
+              duration: "3:51",
+              thumbnail: "https://rabbitapi.zone.id/media/cover.jpg",
+              url: "https://rabbitapi.zone.id/media/starboy.mp3",
+              author: { name: "The Weeknd" }
+            }
+          }
+        };
+      }
+    }
+  );
+  const result = await musicApi.search("starboy");
+  assert.equal(result.ok, true);
+  assert.equal(result.items[0].id, "starboy-1");
+  assert.equal(result.items[0].name, "Starboy");
+  assert.equal(musicApi.buildDownloadUrl("starboy-1"), "https://rabbitapi.zone.id/media/starboy.mp3");
+});
+
 test("search maps a 404 to an empty successful result", async function () {
   setRoutes({ match: function () { return true; }, respond: async function () { throw stubs.httpError(404); } });
   const result = await musicApi.search("zzzz");

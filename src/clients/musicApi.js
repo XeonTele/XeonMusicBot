@@ -15,6 +15,11 @@ const longHttp = axios.create({
   timeout: 60000
 });
 
+const rabbitHttp = axios.create({
+  baseURL: config.rabbitApiBase,
+  timeout: 30000
+});
+
 const health = { lastOkAt: 0, lastErrorAt: 0, lastOutcome: null };
 const playUrls = new Map();
 const PLAY_URL_MAX_ENTRIES = 500;
@@ -47,13 +52,13 @@ function getHealth() {
   };
 }
 
-function validatePlayUrl(raw) {
+function validatePlayUrl(raw, baseUrl) {
   if (typeof raw !== "string" || raw.length === 0) {
     return null;
   }
   try {
     const url = new URL(raw);
-    const apiOrigin = new URL(config.apiBase);
+    const apiOrigin = new URL(baseUrl || config.apiBase);
     if (url.protocol !== "https:" || url.origin !== apiOrigin.origin || url.username || url.password) {
       return null;
     }
@@ -90,54 +95,79 @@ function extractSongs(data) {
   return [];
 }
 
+async function searchRabbitApi(query, httpClient, baseUrl) {
+  let res;
+  try {
+    res = await httpClient.get("/api/play", { params: { q: query } });
+  } catch (err) {
+    if (err && err.response && err.response.status === 404) {
+      return { ok: true, items: [] };
+    }
+    throw err;
+  }
+  const data = res.data || {};
+  const result = data.status === true && data.result && typeof data.result === "object" ? data.result : null;
+  if (!result) {
+    if (data.status === true) {
+      console.error("[musicbot] RabbitAPI response is missing its result object");
+    }
+    return { ok: true, items: [] };
+  }
+  const id = result.videoId === null || result.videoId === undefined ? "" : String(result.videoId).trim();
+  const name = typeof result.title === "string" ? result.title.trim() : "";
+  const url = validatePlayUrl(result.url, baseUrl);
+  if (!id || !name || !url) {
+    console.error("[musicbot] RabbitAPI result is missing a usable videoId, title, or same-host HTTPS audio URL");
+    return { ok: true, items: [] };
+  }
+  rememberPlayUrl(id, url);
+  return {
+    ok: true,
+    items: [{
+      id: id,
+      name: name,
+      artist: result.author && typeof result.author.name === "string" ? result.author.name : "",
+      duration: result.duration,
+      thumbnail: result.thumbnail
+    }]
+  };
+}
+
 async function search(query) {
   try {
     if (config.musicApiMode === "rabbitapi") {
-      const res = await http.get("/api/play", { params: { q: query } });
-      const data = res.data || {};
-      const result = data.status === true && data.result && typeof data.result === "object" ? data.result : null;
-      if (!result) {
-        if (data.status === true) {
-          console.error("[musicbot] RabbitAPI response is missing its result object");
-        }
-        markOk();
-        return { ok: true, items: [] };
-      }
-      const id = result.videoId === null || result.videoId === undefined ? "" : String(result.videoId).trim();
-      const name = typeof result.title === "string" ? result.title.trim() : "";
-      const url = validatePlayUrl(result.url);
-      if (!id || !name || !url) {
-        console.error("[musicbot] RabbitAPI result is missing a usable videoId, title, or same-host HTTPS audio URL");
-        markOk();
-        return { ok: true, items: [] };
-      }
-      rememberPlayUrl(id, url);
+      const result = await searchRabbitApi(query, http, config.apiBase);
       markOk();
-      return {
-        ok: true,
-        items: [{
-          id: id,
-          name: name,
-          artist: result.author && typeof result.author.name === "string" ? result.author.name : "",
-          duration: result.duration,
-          thumbnail: result.thumbnail
-        }]
-      };
+      return result;
     }
     // JioSaavn-only: MusicAPI merges Spotify + Gaana by default, but
     // /api/download 404s for sp:/ga: tracks (no downloadable stream),
     // so only JioSaavn results are playable in the bot.
     const res = await http.get("/api/search", { params: { query: query, source: "jiosaavn" } });
-    markOk();
-    return { ok: true, items: extractSongs(res.data) };
-  } catch (err) {
-    if (err && err.response && err.response.status === 404) {
+    const primaryItems = extractSongs(res.data);
+    if (primaryItems.length > 0) {
       markOk();
-      return { ok: true, items: [] };
+      return { ok: true, items: primaryItems };
     }
-    markFailure(err);
-    console.error("[musicbot] search failed", err.message);
-    return { ok: false, items: [] };
+    const fallback = await searchRabbitApi(query, rabbitHttp, config.rabbitApiBase);
+    markOk();
+    return fallback;
+  } catch (err) {
+    try {
+      const fallback = await searchRabbitApi(query, rabbitHttp, config.rabbitApiBase);
+      if (fallback.items.length === 0 &&
+          !(err && err.response && err.response.status === 404)) {
+        markFailure(err);
+        console.error("[musicbot] search failed", err.message);
+        return { ok: false, items: [] };
+      }
+      markOk();
+      return fallback;
+    } catch (fallbackErr) {
+      markFailure(fallbackErr);
+      console.error("[musicbot] search failed", fallbackErr.message);
+      return { ok: false, items: [] };
+    }
   }
 }
 
@@ -211,8 +241,12 @@ async function lyrics(artistName, title) {
 }
 
 function buildDownloadUrl(songId) {
+  const cachedUrl = getPlayUrl(songId);
+  if (cachedUrl) {
+    return cachedUrl;
+  }
   if (config.musicApiMode === "rabbitapi") {
-    return getPlayUrl(songId) || "";
+    return "";
   }
   return config.apiBase + "/api/download/" + encodeURIComponent(songId);
 }

@@ -66,6 +66,7 @@ const config = {
   docsPath: readPath("DOCS_PATH", "/docs"),
   apiBase: trimTrailingSlashes(process.env.MUSIC_API_BASE || "https://musicapi-raihanrifat007.vercel.app/"),
   musicApiMode: readMusicApiMode(),
+  rabbitApiBase: trimTrailingSlashes(process.env.RABBIT_API_BASE || "https://rabbitapi.zone.id"),
   pageSize: constants.LIMITS.PAGE_SIZE,
   cooldownMs: Math.max(0, readInt("COOLDOWN_MS", constants.LIMITS.COOLDOWN_MS)),
   maxConcurrentDownloads: Math.max(1, readInt("MAX_CONCURRENT_DOWNLOADS", constants.LIMITS.MAX_CONCURRENT_DOWNLOADS)),

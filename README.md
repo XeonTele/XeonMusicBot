@@ -397,6 +397,7 @@ RabbitAPI media URLs are cached in memory (up to 500 track IDs). Search for a tr
 | `DOCS_PATH` | No | `/docs` | Docs page route. Same path rules as `MINI_APP_PATH` |
 | `MUSIC_API_BASE` | No | `https://musicapi-raihanrifat007.vercel.app` | Music API host |
 | `MUSIC_API_MODE` | No | `standard` | `standard` for the documented MusicAPI routes; `rabbitapi` for `/api/play?q=` and its single-result response |
+| `RABBIT_API_BASE` | No | `https://rabbitapi.zone.id` | Fallback search and playback host used when the standard API has no usable result |
 | `COOLDOWN_MS` | No | `3000` | Per-chat cooldown, `0` disables |
 | `MAX_CONCURRENT_DOWNLOADS` | No | `3` | Global download cap, minimum 1 |
 | `MAX_AUDIO_MB` | No | `20` | Largest file the bot will download. Telegram bots can upload up to 50 MB |

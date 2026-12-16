@@ -51,6 +51,10 @@ function useRoutes(overrides) {
   const config = overrides || {};
   routes.length = 0;
   routes.push({ match: isSearch, respond: config.search || filteringSearch });
+  routes.push({
+    match: function (url) { return url === "/api/play"; },
+    respond: config.fallback || (async function () { return { data: { status: false } }; })
+  });
   routes.push({ match: isDownload, respond: config.download || (async function () { return audioResponse(); }) });
   routes.push({ match: isLyrics, respond: config.lyrics || (async function () { return { data: { lyrics: "line one\nline two" } }; }) });
 }
