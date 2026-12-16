@@ -75,7 +75,7 @@ test("search treats a non-array body as no results", async function () {
   assert.deepEqual(result, { ok: true, items: [] });
 });
 
-test("search falls back to RabbitAPI when the standard API has no results", async function () {
+test("search falls back to the single RabbitAPI result when the standard API has no results", async function () {
   setRoutes(
     {
       match: function (url) { return url === "/api/search"; },
@@ -103,9 +103,54 @@ test("search falls back to RabbitAPI when the standard API has no results", asyn
   );
   const result = await musicApi.search("starboy");
   assert.equal(result.ok, true);
+  assert.equal(result.items.length, 1);
   assert.equal(result.items[0].id, "starboy-1");
   assert.equal(result.items[0].name, "Starboy");
+  assert.equal(result.items[0].artist, "The Weeknd");
   assert.equal(musicApi.buildDownloadUrl("starboy-1"), "https://rabbitapi.zone.id/media/starboy.mp3");
+});
+
+test("YouTube search returns selectable results and resolves the exact selected URL", async function () {
+  setRoutes(
+    {
+      match: function (url) { return url === "/search/youtube"; },
+      respond: async function (url, options) {
+        assert.deepEqual(options.params, { q: "starboy", limit: 15 });
+        return {
+          data: {
+            response: {
+              result: [{
+                title: "Starboy",
+                videoId: "starboy_123",
+                duration: "3:51",
+                thumbnail: "https://rabbitapi.zone.id/media/cover.jpg",
+                url: "https://www.youtube.com/watch?v=starboy_123",
+                author: { name: "The Weeknd" }
+              }]
+            }
+          }
+        };
+      }
+    },
+    {
+      match: function (url) { return url === "/api/play"; },
+      respond: async function (url, options) {
+        assert.deepEqual(options.params, { q: "https://www.youtube.com/watch?v=starboy_123" });
+        return { data: { status: true, result: { url: "https://rabbitapi.zone.id/media/starboy.mp3" } } };
+      }
+    },
+    {
+      match: function (url) { return url === "https://rabbitapi.zone.id/media/starboy.mp3"; },
+      respond: async function () { return { data: Buffer.from("audio"), headers: { "content-type": "audio/mpeg" } }; }
+    }
+  );
+  const result = await musicApi.searchYoutube("starboy");
+  assert.equal(result.ok, true);
+  assert.equal(result.items[0].id, "starboy_123");
+  assert.equal(result.items[0].name, "Starboy");
+  const downloaded = await musicApi.downloadAudioBuffer("starboy_123");
+  assert.equal(downloaded.ok, true);
+  assert.equal(downloaded.buffer.toString(), "audio");
 });
 
 test("download retries with a refreshed RabbitAPI URL after a 404", async function () {
@@ -117,6 +162,25 @@ test("download retries with a refreshed RabbitAPI URL after a 404", async functi
       respond: async function () { throw stubs.httpError(404); }
     },
     {
+      match: function (url) { return url === "/search/youtube"; },
+      respond: async function () {
+        return {
+          data: {
+            response: {
+              result: [{
+                title: "Starboy",
+                videoId: "starboy_123",
+                duration: "3:51",
+                thumbnail: "https://rabbitapi.zone.id/media/cover.jpg",
+                url: "https://www.youtube.com/watch?v=starboy_123",
+                author: { name: "The Weeknd" }
+              }]
+            }
+          }
+        };
+      }
+    },
+    {
       match: function (url) { return url === "/api/play"; },
       respond: async function () {
         playCalls += 1;
@@ -124,14 +188,9 @@ test("download retries with a refreshed RabbitAPI URL after a 404", async functi
           data: {
             status: true,
             result: {
-              title: "Starboy",
-              videoId: "starboy-1",
-              duration: "3:51",
-              thumbnail: "https://rabbitapi.zone.id/media/cover.jpg",
               url: playCalls === 1
                 ? "https://rabbitapi.zone.id/media/stale.mp3"
-                : "https://rabbitapi.zone.id/media/fresh.mp3",
-              author: { name: "The Weeknd" }
+                : "https://rabbitapi.zone.id/media/fresh.mp3"
             }
           }
         };
@@ -152,9 +211,9 @@ test("download retries with a refreshed RabbitAPI URL after a 404", async functi
     }
   );
 
-  const searched = await musicApi.search("starboy");
-  assert.equal(searched.items[0].id, "starboy-1");
-  const downloaded = await musicApi.downloadAudioBuffer("starboy-1");
+  const searched = await musicApi.searchYoutube("starboy");
+  assert.equal(searched.items[0].id, "starboy_123");
+  const downloaded = await musicApi.downloadAudioBuffer("starboy_123");
   assert.equal(downloaded.ok, true);
   assert.equal(downloaded.buffer.toString(), "audio");
   assert.equal(playCalls, 2);

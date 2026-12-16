@@ -85,6 +85,11 @@ function rememberPlayQuery(id, query) {
   }
 }
 
+function rememberYoutubeQuery(id, url) {
+  playUrls.delete(id);
+  rememberPlayQuery(id, { kind: "youtube", query: url, baseUrl: config.rabbitApiBase });
+}
+
 function getPlayUrl(id) {
   const key = String(id);
   const url = playUrls.get(key);
@@ -102,6 +107,47 @@ function extractSongs(data) {
   if (Array.isArray(data)) return data;
   if (data && Array.isArray(data.songs)) return data.songs;
   return [];
+}
+
+function extractYoutubeResults(data) {
+  if (data && data.response && Array.isArray(data.response.result)) {
+    return data.response.result;
+  }
+  if (data && Array.isArray(data.result)) {
+    return data.result;
+  }
+  return [];
+}
+
+async function searchRabbitYoutube(query) {
+  let res;
+  try {
+    res = await rabbitHttp.get("/search/youtube", { params: { q: query, limit: 15 } });
+  } catch (err) {
+    if (err && err.response && err.response.status === 404) {
+      return { ok: true, items: [] };
+    }
+    throw err;
+  }
+  const items = extractYoutubeResults(res.data).map(function (item) {
+    if (!item || typeof item !== "object" || item.videoId === null || item.videoId === undefined) {
+      return null;
+    }
+    const id = String(item.videoId).trim();
+    const name = typeof item.title === "string" ? item.title.trim() : "";
+    if (!id || !name || !/^[A-Za-z0-9_-]{6,20}$/.test(id)) {
+      return null;
+    }
+    rememberYoutubeQuery(id, "https://www.youtube.com/watch?v=" + encodeURIComponent(id));
+    return {
+      id: id,
+      name: name,
+      artist: item.author && typeof item.author.name === "string" ? item.author.name : "",
+      duration: item.duration,
+      thumbnail: item.thumbnail
+    };
+  }).filter(Boolean);
+  return { ok: true, items: items };
 }
 
 async function searchRabbitApi(query, httpClient, baseUrl) {
@@ -130,7 +176,7 @@ async function searchRabbitApi(query, httpClient, baseUrl) {
     return { ok: true, items: [] };
   }
   rememberPlayUrl(id, url);
-  rememberPlayQuery(id, query);
+  rememberPlayQuery(id, { kind: "search", query: query, baseUrl: baseUrl });
   return {
     ok: true,
     items: [{
@@ -141,6 +187,18 @@ async function searchRabbitApi(query, httpClient, baseUrl) {
       thumbnail: result.thumbnail
     }]
   };
+}
+
+async function resolveRabbitAudio(query, baseUrl) {
+  const res = await rabbitHttp.get("/api/play", { params: { q: query } });
+  const result = res.data && res.data.status === true && res.data.result && typeof res.data.result === "object"
+    ? res.data.result
+    : null;
+  const url = result ? validatePlayUrl(result.url, baseUrl) : null;
+  if (!url) {
+    throw new Error("RabbitAPI did not return a usable audio URL");
+  }
+  return url;
 }
 
 async function search(query) {
@@ -178,6 +236,18 @@ async function search(query) {
       console.error("[musicbot] search failed", fallbackErr.message);
       return { ok: false, items: [] };
     }
+  }
+}
+
+async function searchYoutube(query) {
+  try {
+    const result = await searchRabbitYoutube(query);
+    markOk();
+    return result;
+  } catch (err) {
+    markFailure(err);
+    console.error("[musicbot] YouTube search failed", err.message);
+    return { ok: false, items: [] };
   }
 }
 
@@ -263,6 +333,10 @@ function buildDownloadUrl(songId) {
 
 async function downloadAudioBuffer(songId) {
   try {
+    const queryInfo = playQueries.get(String(songId));
+    if (queryInfo && queryInfo.kind === "youtube" && !playUrls.has(String(songId))) {
+      rememberPlayUrl(String(songId), await resolveRabbitAudio(queryInfo.query, queryInfo.baseUrl));
+    }
     let url = buildDownloadUrl(songId);
     if (!url) {
       console.error("[musicbot] RabbitAPI audio URL is not cached; search for the track again");
@@ -278,14 +352,18 @@ async function downloadAudioBuffer(songId) {
       });
     } catch (err) {
       const is404 = err && err.response && err.response.status === 404;
-      const query = playQueries.get(String(songId));
-      if (!is404 || !query) {
+      if (!is404 || !queryInfo) {
         throw err;
       }
-      const baseUrl = config.musicApiMode === "rabbitapi" ? config.apiBase : config.rabbitApiBase;
-      const httpClient = config.musicApiMode === "rabbitapi" ? http : rabbitHttp;
-      const refreshed = await searchRabbitApi(query, httpClient, baseUrl);
-      url = refreshed.items.length > 0 ? getPlayUrl(String(songId)) : "";
+      if (queryInfo.kind === "youtube") {
+        url = await resolveRabbitAudio(queryInfo.query, queryInfo.baseUrl);
+        rememberPlayUrl(String(songId), url);
+      } else {
+        const baseUrl = queryInfo.baseUrl || config.apiBase;
+        const httpClient = config.musicApiMode === "rabbitapi" ? http : rabbitHttp;
+        const refreshed = await searchRabbitApi(queryInfo.query, httpClient, baseUrl);
+        url = refreshed.items.length > 0 ? getPlayUrl(String(songId)) : "";
+      }
       if (!url) {
         throw err;
       }
@@ -315,6 +393,7 @@ async function downloadAudioBuffer(songId) {
 
 module.exports = {
   search,
+  searchYoutube,
   discover,
   recommendations,
   lyrics,

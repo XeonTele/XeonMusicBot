@@ -10,6 +10,10 @@ const cache = new TtlCache({
   ttlMs: constants.LIMITS.SEARCH_CACHE_TTL_MS,
   maxEntries: constants.LIMITS.SEARCH_CACHE_MAX_ENTRIES
 });
+const youtubeCache = new TtlCache({
+  ttlMs: constants.LIMITS.SEARCH_CACHE_TTL_MS,
+  maxEntries: constants.LIMITS.SEARCH_CACHE_MAX_ENTRIES
+});
 
 let warnedAboutMissingId = false;
 
@@ -51,11 +55,33 @@ async function searchTracks(query) {
   return { ok: true, items: items.slice() };
 }
 
+async function searchYoutubeTracks(query) {
+  const key = normalizeQuery(query);
+  if (!key) {
+    return { ok: true, items: [] };
+  }
+  users.recordSearch(key);
+  const cached = youtubeCache.get(key);
+  if (cached) {
+    return { ok: true, items: cached.slice() };
+  }
+  const result = await musicApi.searchYoutube(query.trim());
+  if (!result.ok) {
+    return { ok: false, items: [] };
+  }
+  const items = result.items.filter(isObject);
+  warnIfIdsMissing(items);
+  youtubeCache.set(key, items);
+  return { ok: true, items: items.slice() };
+}
+
 function clearCache() {
   cache.clear();
+  youtubeCache.clear();
 }
 
 module.exports = {
   searchTracks,
+  searchYoutubeTracks,
   clearCache
 };

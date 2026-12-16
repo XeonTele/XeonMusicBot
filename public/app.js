@@ -24,6 +24,7 @@
     prev: '<re-icon icon="skip-back" size="16"></re-icon>',
     next: '<re-icon icon="skip-forward" size="16"></re-icon>',
     close: '<re-icon icon="x" size="14"></re-icon>',
+    stop: '<re-icon icon="square" size="15"></re-icon>',
     note: '<re-icon icon="music-2" size="18"></re-icon>',
     download: '<re-icon icon="download" size="15"></re-icon>',
     repeat: '<re-icon icon="repeat" size="16"></re-icon>',
@@ -31,7 +32,7 @@
     heart: '<re-icon icon="heart" size="15"></re-icon>',
     lyrics: '<re-icon icon="align-left" size="15"></re-icon>',
     plus: '<re-icon icon="list-plus" size="15"></re-icon>',
-    send: '<re-icon icon="send" size="15"></re-icon>',
+    queue: '<re-icon icon="list-music" size="15"></re-icon>',
     share: '<re-icon icon="share-2" size="15"></re-icon>',
     auto: '<re-icon icon="infinity" size="15"></re-icon>',
     trash: '<re-icon icon="trash-2" size="15"></re-icon>'
@@ -47,7 +48,8 @@
     loading: false,
     token: 0,
     repeat: false,
-    autoplay: true
+    autoplay: true,
+    telegramSentId: null
   };
 
   var auth = { token: null, ready: null, guest: false };
@@ -81,7 +83,8 @@
     { key: "playlists", label: "Playlists" }
   ];
 
-  var RESULT_LIMIT = 5;
+  var RESULT_LIMIT = 15;
+  var PREPARE_BATCH_SIZE = 5;
   var PREPARE_POLL_MS = 1500;
   var PREPARE_MAX_POLLS = 80;
   var prepareRun = 0;
@@ -398,27 +401,98 @@
     });
   }
 
-  async function sendToChat(item) {
-    if (!item || !item.id) return;
-    showToast("Sending to your chat...");
+  async function syncTelegramPlayback(item) {
+    if (!item || !item.id || player.telegramSentId === String(item.id)) return;
+    player.telegramSentId = String(item.id);
     try {
-      var res = await api("/send", { method: "POST", body: compactItem(item) });
-      if (res.ok) {
-        showToast("Sent to your chat", "success");
-      } else if (res.status === 409) {
-        showToast("Start the bot in chat first", "warning");
-      } else if (res.status === 429) {
-        showToast("Too fast, try again in a minute", "warning");
-      } else if (res.status === 403) {
-        showToast("Open from Telegram to use this", "warning");
-      } else if (res.status === 413) {
-        showToast("File is too large to send", "warning");
-      } else {
-        showToast("Could not send the track", "error");
+      var queue = player.playlist.slice(player.index + 1);
+      var res = await api("/send", {
+        method: "POST",
+        body: { item: compactItem(item), queue: queue.map(compactItem) }
+      });
+      if (!res.ok) {
+        player.telegramSentId = null;
+        if (res.status === 409) {
+          showToast("Start the bot in your private chat first", "warning");
+        } else if (res.status === 403) {
+          showToast("Open this app from Telegram to sync playback", "warning");
+        } else {
+          showToast("Couldn't sync track to Telegram", "error");
+        }
       }
     } catch (_) {
-      showToast("Could not send the track", "error");
+      player.telegramSentId = null;
+      showToast("Couldn't sync track to Telegram", "error");
     }
+  }
+
+  async function syncTelegramStatus(item, state) {
+    if (!item || !item.id) return;
+    try {
+      var queue = player.playlist.slice(player.index + 1);
+      var res = await api("/status", {
+        method: "POST",
+        body: { state: state, item: compactItem(item), queue: queue.map(compactItem) }
+      });
+      if (!res.ok) {
+        showToast("Telegram playback status couldn't update", "warning");
+      }
+    } catch (_) {
+      showToast("Telegram playback status couldn't update", "warning");
+    }
+  }
+
+  async function stopPlayback() {
+    closePlayer();
+    try {
+      var res = await api("/stop", { method: "POST", body: {} });
+      if (!res.ok) {
+        showToast("Website stopped; Telegram status couldn't update", "warning");
+      }
+    } catch (_) {
+      showToast("Website stopped; Telegram status couldn't update", "warning");
+    }
+  }
+
+  function openUpNext() {
+    var queue = player.playlist.slice(player.index + 1);
+    openSheet("Up Next", function (body) {
+      if (queue.length === 0) {
+        var empty = document.createElement("div");
+        empty.className = "empty-state";
+        empty.textContent = "Your Up Next list is empty.";
+        body.appendChild(empty);
+        return;
+      }
+      queue.forEach(function (item, index) {
+        var row = document.createElement("button");
+        row.type = "button";
+        row.className = "sheet-action";
+        row.textContent = (index + 1) + ". " + (item.name || "Unknown title") +
+          (item.artist ? " — " + item.artist : "");
+        row.addEventListener("click", function () {
+          closeSheet();
+          playIndex(player.index + 1 + index);
+        });
+        body.appendChild(row);
+      });
+    });
+  }
+
+  function enqueueTrack(item) {
+    if (!item || !item.id) return;
+    if (!player.item || !player.audio) {
+      player.playlist = [item];
+      playIndex(0);
+      return;
+    }
+    if (player.playlist.some(function (track) { return String(track.id) === String(item.id); })) {
+      showToast("Track is already in Up Next", "warning");
+      return;
+    }
+    player.playlist.push(item);
+    syncTelegramStatus(player.item, player.audio.paused ? "paused" : "playing");
+    showToast("Added to Up Next", "success");
   }
 
   async function shareItems(name, items) {
@@ -958,6 +1032,16 @@
       downloadTrack(item);
     });
 
+    var queueButton = document.createElement("button");
+    queueButton.type = "button";
+    queueButton.className = "result-dl";
+    queueButton.setAttribute("aria-label", "Add to Up Next");
+    queueButton.innerHTML = ICONS.plus;
+    queueButton.addEventListener("click", function (e) {
+      e.stopPropagation();
+      enqueueTrack(item);
+    });
+
     var arrow = document.createElement("div");
     arrow.className = "result-arrow";
     arrow.innerHTML = ICONS.arrow + ICONS.play + ICONS.pause;
@@ -977,6 +1061,7 @@
       });
       actions.appendChild(remove);
     }
+    actions.appendChild(queueButton);
     actions.appendChild(dl);
     actions.appendChild(arrow);
     core.appendChild(thumb);
@@ -1057,26 +1142,29 @@
     });
     if (ids.length === 0) return;
 
-    for (var attempt = 0; attempt < PREPARE_MAX_POLLS; attempt++) {
-      var states = null;
-      try {
-        var res = await api("/prepare?ids=" + encodeURIComponent(ids.join(",")));
-        if (res.ok) {
-          var data = await res.json();
-          states = data && data.states ? data.states : null;
+    for (var start = 0; start < ids.length; start += PREPARE_BATCH_SIZE) {
+      var batch = ids.slice(start, start + PREPARE_BATCH_SIZE);
+      for (var attempt = 0; attempt < PREPARE_MAX_POLLS; attempt++) {
+        var states = null;
+        try {
+          var res = await api("/prepare?ids=" + encodeURIComponent(batch.join(",")));
+          if (res.ok) {
+            var data = await res.json();
+            states = data && data.states ? data.states : null;
+          }
+        } catch (_) {}
+
+        if (run !== prepareRun) return;
+
+        if (states) {
+          applyStates(states);
+          var pending = batch.some(function (id) { return states[id] === "loading"; });
+          if (!pending) break;
         }
-      } catch (_) {}
 
-      if (run !== prepareRun) return;
-
-      if (states) {
-        applyStates(states);
-        var pending = ids.some(function (id) { return states[id] === "loading"; });
-        if (!pending) return;
+        await delay(PREPARE_POLL_MS);
+        if (run !== prepareRun) return;
       }
-
-      await delay(PREPARE_POLL_MS);
-      if (run !== prepareRun) return;
     }
   }
 
@@ -1159,13 +1247,14 @@
           '<button class="player-btn" id="playerPrev" aria-label="Previous">' + ICONS.prev + '</button>' +
           '<button class="player-btn player-btn-main" id="playerToggle" aria-label="Play or pause">' + ICONS.play + ICONS.pause + '</button>' +
           '<button class="player-btn" id="playerNext" aria-label="Next">' + ICONS.next + '</button>' +
+          '<button class="player-btn player-btn-ghost" id="playerStop" aria-label="Stop playback">' + ICONS.stop + '</button>' +
           '<button class="player-btn player-btn-ghost" id="playerDownload" aria-label="Download track">' + ICONS.download + '</button>' +
         '</div>' +
         '<div class="player-pills">' +
           '<button class="pill" id="pillLike" aria-label="Like">' + ICONS.heart + '<span>Like</span></button>' +
           '<button class="pill" id="pillLyrics" aria-label="Lyrics">' + ICONS.lyrics + '<span>Lyrics</span></button>' +
           '<button class="pill" id="pillList" aria-label="Add to playlist">' + ICONS.plus + '<span>Playlist</span></button>' +
-          '<button class="pill" id="pillSend" aria-label="Send to chat">' + ICONS.send + '<span>Send</span></button>' +
+          '<button class="pill" id="pillQueue" aria-label="Show Up Next">' + ICONS.queue + '<span>Up Next</span></button>' +
           '<button class="pill" id="pillShare" aria-label="Share">' + ICONS.share + '<span>Share</span></button>' +
           '<button class="pill" id="pillAuto" aria-label="Autoplay">' + ICONS.auto + '<span>Auto</span></button>' +
           '<button class="pill" id="pillSimilar" aria-label="Similar tracks">' + ICONS.note + '<span>Similar</span></button>' +
@@ -1198,7 +1287,7 @@
     player.dom.pillLike.addEventListener("click", function () { toggleLike(player.item); });
     el.querySelector("#pillLyrics").addEventListener("click", function () { openLyrics(player.item); });
     el.querySelector("#pillList").addEventListener("click", function () { openPlaylistSheet(player.item); });
-    el.querySelector("#pillSend").addEventListener("click", function () { sendToChat(player.item); });
+    el.querySelector("#pillQueue").addEventListener("click", openUpNext);
     el.querySelector("#pillShare").addEventListener("click", function () {
       if (player.item) shareItems(player.item.name || "a song", [player.item]);
     });
@@ -1212,7 +1301,8 @@
       showToast(player.autoplay ? "Autoplay on" : "Autoplay off");
     });
 
-    player.dom.close.addEventListener("click", closePlayer);
+    player.dom.close.addEventListener("click", stopPlayback);
+    el.querySelector("#playerStop").addEventListener("click", stopPlayback);
     player.dom.toggle.addEventListener("click", togglePlay);
     player.dom.prev.addEventListener("click", function () { playStep(-1); });
     player.dom.next.addEventListener("click", function () { playStep(1); });
@@ -1380,6 +1470,7 @@
 
     player.item = item;
     player.index = index;
+    player.telegramSentId = null;
     highlightPlaying();
 
     updatePlayerMeta(item);
@@ -1460,6 +1551,9 @@
       updatePlayButtons();
       highlightPlaying();
       pushHistory(item);
+      if (autoplay !== false) {
+        syncTelegramPlayback(item);
+      }
     } catch (err) {
       if (token !== player.token) return;
       setLoading(false);
@@ -1471,11 +1565,20 @@
   function togglePlay() {
     if (!player.audio) return;
     if (player.audio.paused) {
-      player.audio.play().catch(function () {
+      var audio = player.audio;
+      var item = player.item;
+      audio.play().then(function () {
+        if (player.telegramSentId === String(item.id)) {
+          syncTelegramStatus(item, "playing");
+        } else {
+          syncTelegramPlayback(item);
+        }
+      }).catch(function () {
         showToast("Playback failed", "error");
       });
     } else {
       player.audio.pause();
+      syncTelegramStatus(player.item, "paused");
     }
   }
 
@@ -1483,7 +1586,10 @@
     if (!player.playlist.length) return;
     var next = player.index + delta;
     if (next < 0) next = player.playlist.length - 1;
-    if (next >= player.playlist.length) next = 0;
+    if (next >= player.playlist.length) {
+      showToast("Your Up Next list is empty", "warning");
+      return;
+    }
     playIndex(next);
   }
 
@@ -1496,6 +1602,8 @@
     }
     player.item = null;
     player.index = -1;
+    player.telegramSentId = null;
+    player.playlist = [];
     highlightPlaying();
 
     if (player.dom) {

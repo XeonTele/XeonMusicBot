@@ -101,14 +101,14 @@ Mini App (v2.2.0) — soft UI with a floating glass header and floating action b
 
 | Feature | Detail |
 |:---|:---|
-| Search | 5 results; the server starts downloading all 5 in the background, each card shows Preparing, Ready, or Unavailable |
+| Search | 15 results from the RabbitAPI YouTube list; the server prepares them in batches, each card shows Preparing, Ready, or Unavailable |
 | Streaming | Playback streams through the bot server (`/api/mini/stream/<id>`) with `Range` support, so seeking works |
-| Player | Buffered bar, repeat, download, lock-screen controls (Media Session), artwork, lyrics sheet |
+| Player | Browser play/pause, stop, previous/next, repeat, an editable Up Next list, download, lock-screen controls (Media Session), artwork, lyrics sheet |
 | Trending and moods | Trending tile and mood chips load the real trending feed — Trending, Romance, Party, Chill and Lo-Fi, Workout, Devotional, Sad and Soulful, Bangla, English |
 | Similar and autoplay | A Similar button loads tracks like the one playing; autoplay uses real recommendations first |
 | Library | Liked songs, recently played, and playlists, stored per user on the server |
 | Share | Share a track or playlist with a link; the receiver opens it in the Mini App and can save it |
-| Send to chat | Delivers the track to the user's own bot chat as audio |
+| Telegram sync | Starting a track sends it to the user's private bot chat and mirrors current/Up Next/paused/stopped status in one message. Telegram cannot remotely stop audio already sent |
 | Auth | Telegram `initData` is verified and a 12-hour session token is issued; all `/api/mini/*` routes except `/config` and `/session` need it |
 | Truthful status | Live uptime and upstream health derived from recent calls, not a hardcoded claim |
 
@@ -339,12 +339,14 @@ Every non-command text message is routed in this order: bare number → pick fro
 | GET | `/api/mini/lyrics?artist=&title=` | Proxied lyrics |
 | GET | `/api/mini/prepare?ids=a,b,c` | Starts server-side downloads for up to 5 track IDs; returns `{ states: { id: "loading" \| "ready" \| "failed" } }`. Safe to poll |
 | GET | `/api/mini/stream/<id>` | Same-origin audio stream from the server cache with `Range` support. Waits for an in-flight download, `502` when it failed, `413` when over the size limit. `?download=1&name=&artist=` adds a download filename |
-| POST | `/api/mini/send` | Sends the track to the caller's own chat. `409` when the user has not started the bot |
+| POST | `/api/mini/send` | Sends the selected track to the caller's own chat and updates the current/Up Next status message. `409` when the user has not started the bot |
+| POST | `/api/mini/status` | Updates the user's private status message to playing or paused |
+| POST | `/api/mini/stop` | Updates the status message after website playback stops; cannot stop audio already sent by Telegram |
 | GET, PUT | `/api/mini/library` | Liked songs, history, and playlists of the caller |
 | POST | `/api/mini/share` | Creates a share link for a track list |
 | GET | `/api/mini/share/<code>` | Reads a shared list |
 
-Every route below `/session` needs the token in the `X-Mini-Token` header or the `t` query parameter (audio and downloads use the query form). That is 13 Mini App routes and 6 server routes.
+Every route below `/session` needs the token in the `X-Mini-Token` header or the `t` query parameter (audio and downloads use the query form). That is 15 Mini App route handlers and 6 server routes.
 
 Example:
 
@@ -380,7 +382,9 @@ Behaviours layered on top:
 
 To point the bot at a different standard-compatible host, set `MUSIC_API_BASE`. It must expose the endpoints above.
 
-For RabbitAPI's response shape, set `MUSIC_API_MODE=rabbitapi` and `MUSIC_API_BASE=https://rabbitapi.zone.id` (or your own API's base URL). This mode calls `GET /api/play?q=`, maps its single `result` to a playable track, and downloads the returned `result.url`. For safety, that audio URL must use HTTPS and the same host as `MUSIC_API_BASE`. This API mode supports search and playback only; lyrics, trending, recommendations, and similar tracks are unavailable unless your API adds those endpoints.
+The Mini App uses RabbitAPI's `GET /search/youtube?q=&limit=15` list. It keeps each result's YouTube video ID and resolves the selected video through `GET /api/play?q=<YouTube URL>` before downloading and streaming the returned audio URL. The audio URL must use HTTPS and the same host as `RABBIT_API_BASE`. Telegram command search continues to use the standard MusicAPI and its existing single-result fallback.
+
+For RabbitAPI-only mode, set `MUSIC_API_MODE=rabbitapi` and `MUSIC_API_BASE=https://rabbitapi.zone.id` (or your own compatible API base). This mode calls `GET /api/play?q=`, maps its single `result` to a playable track, and downloads the returned `result.url`. This mode supports search and playback only; lyrics, trending, recommendations, and similar tracks are unavailable unless your API adds those endpoints.
 
 RabbitAPI media URLs are cached in memory (up to 500 track IDs). Search for a track again after a bot restart if its URL is no longer cached.
 
@@ -397,7 +401,7 @@ RabbitAPI media URLs are cached in memory (up to 500 track IDs). Search for a tr
 | `DOCS_PATH` | No | `/docs` | Docs page route. Same path rules as `MINI_APP_PATH` |
 | `MUSIC_API_BASE` | No | `https://musicapi-raihanrifat007.vercel.app` | Music API host |
 | `MUSIC_API_MODE` | No | `standard` | `standard` for the documented MusicAPI routes; `rabbitapi` for `/api/play?q=` and its single-result response |
-| `RABBIT_API_BASE` | No | `https://rabbitapi.zone.id` | Fallback search and playback host used when the standard API has no usable result |
+| `RABBIT_API_BASE` | No | `https://rabbitapi.zone.id` | Mini App search list, selected YouTube audio resolver, and media host |
 | `COOLDOWN_MS` | No | `3000` | Per-chat cooldown, `0` disables |
 | `MAX_CONCURRENT_DOWNLOADS` | No | `3` | Global download cap, minimum 1 |
 | `MAX_AUDIO_MB` | No | `20` | Largest file the bot will download. Telegram bots can upload up to 50 MB |

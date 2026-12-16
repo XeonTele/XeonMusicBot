@@ -27,6 +27,15 @@ fakeExpress.Router = fakeRouter;
 fakeExpress.json = function () { return function () {}; };
 
 const routes = [
+  { match: function (url) { return url === "/search/youtube"; }, respond: async function () {
+    return { data: { response: { result: [{
+      videoId: "guzarish123",
+      title: "Guzarish &quot;X&quot;",
+      author: { name: "Javed Ali" },
+      thumbnail: "http://c.test/a-150x150.jpg",
+      duration: "4:00"
+    }] } } };
+  } },
   { match: function (url) { return url === "/api/search"; }, respond: async function () {
     return { data: [{ id: 1, name: "Guzarish &quot;X&quot;", artist: "Javed Ali", image: "http://c.test/a-150x150.jpg" }] };
   } },
@@ -157,15 +166,48 @@ test("send delivers the audio to the caller's own chat only", async function () 
   const bot = createMockBot();
   const router = createMiniRouter(bot);
   const headers = await login(router, { id: 42, first_name: "R" });
-  const res = await invoke(router, "post", "/send", { headers: headers, body: { id: "1", name: "Guzarish", artist: "Javed Ali", userId: 999 } });
+  const res = await invoke(router, "post", "/send", {
+    headers: headers,
+    body: {
+      item: { id: "1", name: "Guzarish", artist: "Javed Ali" },
+      queue: [{ id: "2", name: "Next song", artist: "Next artist" }],
+      userId: 999
+    }
+  });
   assert.equal(res.statusCode, 200);
   const call = bot.named("sendAudio")[0];
   assert.equal(call.args[0], 42);
   assert.equal(call.args[2].title, "Guzarish");
   assert.equal(users.summary().plays, 1);
+  assert.match(bot.named("sendMessage")[0].args[1], /Now playing: Guzarish — Javed Ali/);
+  assert.match(bot.named("sendMessage")[0].args[1], /1\. Next song — Next artist/);
 
   const bad = await invoke(router, "post", "/send", { headers: headers, body: { id: "bad id" } });
   assert.equal(bad.statusCode, 400);
+});
+
+test("web stop updates the user's existing private playback status message", async function () {
+  const bot = createMockBot();
+  const router = createMiniRouter(bot);
+  const headers = await login(router, { id: 44, first_name: "R" });
+
+  await invoke(router, "post", "/send", { headers: headers, body: { id: "1", name: "Track" } });
+  const statusMessage = bot.named("sendMessage")[0].result.message_id;
+  const paused = await invoke(router, "post", "/status", {
+    headers: headers,
+    body: { state: "paused", item: { id: "1", name: "Track" }, queue: [] }
+  });
+  const stopped = await invoke(router, "post", "/stop", { headers: headers, body: {} });
+
+  assert.equal(paused.statusCode, 200);
+  assert.equal(stopped.statusCode, 200);
+  const edits = bot.named("editMessageText");
+  assert.equal(edits.length, 2);
+  assert.equal(edits[0].args[1].chat_id, 44);
+  assert.equal(edits[0].args[1].message_id, statusMessage);
+  assert.match(edits[0].args[0], /Website player paused/);
+  assert.match(edits[1].args[0], /Website player stopped/);
+  assert.match(edits[1].args[0], /cannot be stopped remotely/);
 });
 
 test("send maps a blocked bot to 409 and rate limits bursts", async function () {
