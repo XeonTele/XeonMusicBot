@@ -378,7 +378,11 @@ Behaviours layered on top:
 
 > `song.id` from the search response is assumed to be the same ID the download endpoint expects. This was traced from a working reference module and could not be verified against the live API from the build environment. If audio never arrives after you tap a result, start with [Troubleshooting #3](#troubleshooting).
 
-To point the bot at a different host, set `MUSIC_API_BASE`. It must expose the endpoints above.
+To point the bot at a different standard-compatible host, set `MUSIC_API_BASE`. It must expose the endpoints above.
+
+For RabbitAPI's response shape, set `MUSIC_API_MODE=rabbitapi` and `MUSIC_API_BASE=https://rabbitapi.zone.id` (or your own API's base URL). This mode calls `GET /api/play?q=`, maps its single `result` to a playable track, and downloads the returned `result.url`. For safety, that audio URL must use HTTPS and the same host as `MUSIC_API_BASE`. This API mode supports search and playback only; lyrics, trending, recommendations, and similar tracks are unavailable unless your API adds those endpoints.
+
+RabbitAPI media URLs are cached in memory (up to 500 track IDs). Search for a track again after a bot restart if its URL is no longer cached.
 
 ## Configuration
 
@@ -392,6 +396,7 @@ To point the bot at a different host, set `MUSIC_API_BASE`. It must expose the e
 | `MINI_APP_PATH` | No | `/app` | Mini App route. Simple paths only (letters, digits, `-`, `_`, `/`), anything else falls back to the default |
 | `DOCS_PATH` | No | `/docs` | Docs page route. Same path rules as `MINI_APP_PATH` |
 | `MUSIC_API_BASE` | No | `https://musicapi-raihanrifat007.vercel.app` | Music API host |
+| `MUSIC_API_MODE` | No | `standard` | `standard` for the documented MusicAPI routes; `rabbitapi` for `/api/play?q=` and its single-result response |
 | `COOLDOWN_MS` | No | `3000` | Per-chat cooldown, `0` disables |
 | `MAX_CONCURRENT_DOWNLOADS` | No | `3` | Global download cap, minimum 1 |
 | `MAX_AUDIO_MB` | No | `20` | Largest file the bot will download. Telegram bots can upload up to 50 MB |

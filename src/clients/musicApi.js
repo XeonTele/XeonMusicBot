@@ -16,6 +16,8 @@ const longHttp = axios.create({
 });
 
 const health = { lastOkAt: 0, lastErrorAt: 0, lastOutcome: null };
+const playUrls = new Map();
+const PLAY_URL_MAX_ENTRIES = 500;
 
 function markOk() {
   health.lastOkAt = Date.now();
@@ -45,6 +47,41 @@ function getHealth() {
   };
 }
 
+function validatePlayUrl(raw) {
+  if (typeof raw !== "string" || raw.length === 0) {
+    return null;
+  }
+  try {
+    const url = new URL(raw);
+    const apiOrigin = new URL(config.apiBase);
+    if (url.protocol !== "https:" || url.origin !== apiOrigin.origin || url.username || url.password) {
+      return null;
+    }
+    return url.toString();
+  } catch (err) {
+    return null;
+  }
+}
+
+function rememberPlayUrl(id, url) {
+  playUrls.delete(id);
+  playUrls.set(id, url);
+  while (playUrls.size > PLAY_URL_MAX_ENTRIES) {
+    playUrls.delete(playUrls.keys().next().value);
+  }
+}
+
+function getPlayUrl(id) {
+  const key = String(id);
+  const url = playUrls.get(key);
+  if (!url) {
+    return null;
+  }
+  playUrls.delete(key);
+  playUrls.set(key, url);
+  return url;
+}
+
 function extractSongs(data) {
   // MusicAPI /api/search returns an object { songs: [...], albums, artists,
   // playlists, topQuery } — older upstreams returned a bare array. Accept both.
@@ -55,6 +92,38 @@ function extractSongs(data) {
 
 async function search(query) {
   try {
+    if (config.musicApiMode === "rabbitapi") {
+      const res = await http.get("/api/play", { params: { q: query } });
+      const data = res.data || {};
+      const result = data.status === true && data.result && typeof data.result === "object" ? data.result : null;
+      if (!result) {
+        if (data.status === true) {
+          console.error("[musicbot] RabbitAPI response is missing its result object");
+        }
+        markOk();
+        return { ok: true, items: [] };
+      }
+      const id = result.videoId === null || result.videoId === undefined ? "" : String(result.videoId).trim();
+      const name = typeof result.title === "string" ? result.title.trim() : "";
+      const url = validatePlayUrl(result.url);
+      if (!id || !name || !url) {
+        console.error("[musicbot] RabbitAPI result is missing a usable videoId, title, or same-host HTTPS audio URL");
+        markOk();
+        return { ok: true, items: [] };
+      }
+      rememberPlayUrl(id, url);
+      markOk();
+      return {
+        ok: true,
+        items: [{
+          id: id,
+          name: name,
+          artist: result.author && typeof result.author.name === "string" ? result.author.name : "",
+          duration: result.duration,
+          thumbnail: result.thumbnail
+        }]
+      };
+    }
     // JioSaavn-only: MusicAPI merges Spotify + Gaana by default, but
     // /api/download 404s for sp:/ga: tracks (no downloadable stream),
     // so only JioSaavn results are playable in the bot.
@@ -73,6 +142,9 @@ async function search(query) {
 }
 
 async function discover() {
+  if (config.musicApiMode === "rabbitapi") {
+    return { ok: true, trending: [], newReleases: [], topArtists: [] };
+  }
   try {
     const res = await longHttp.get("/api/discover");
     markOk();
@@ -91,6 +163,9 @@ async function discover() {
 }
 
 async function recommendations(trackId) {
+  if (config.musicApiMode === "rabbitapi") {
+    return { ok: true, items: [] };
+  }
   try {
     const res = await longHttp.get("/api/recommendations/" + encodeURIComponent(trackId));
     markOk();
@@ -104,6 +179,9 @@ async function recommendations(trackId) {
 }
 
 async function lyrics(artistName, title) {
+  if (config.musicApiMode === "rabbitapi") {
+    return null;
+  }
   try {
     const res = await http.get("/api/lyrics", { params: { artist: artistName, title: title } });
     markOk();
@@ -133,12 +211,20 @@ async function lyrics(artistName, title) {
 }
 
 function buildDownloadUrl(songId) {
+  if (config.musicApiMode === "rabbitapi") {
+    return getPlayUrl(songId) || "";
+  }
   return config.apiBase + "/api/download/" + encodeURIComponent(songId);
 }
 
 async function downloadAudioBuffer(songId) {
   try {
-    const res = await axios.get(buildDownloadUrl(songId), {
+    const url = buildDownloadUrl(songId);
+    if (!url) {
+      console.error("[musicbot] RabbitAPI audio URL is not cached; search for the track again");
+      return { ok: false, reason: "failed" };
+    }
+    const res = await axios.get(url, {
       responseType: "arraybuffer",
       timeout: 60000,
       maxContentLength: config.maxAudioBytes,

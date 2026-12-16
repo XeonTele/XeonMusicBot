@@ -11,6 +11,7 @@ const axiosStub = stubs.createAxiosStub(routes);
 stubs.installStubs({ axios: axiosStub.module });
 
 const musicApi = require("../src/clients/musicApi");
+const config = require("../src/config");
 
 function setRoutes() {
   routes.length = 0;
@@ -132,4 +133,74 @@ test("download enforces the configured size cap through axios options", async fu
   const last = axiosStub.calls[axiosStub.calls.length - 1];
   assert.equal(last.options.maxContentLength, 20 * 1048576);
   assert.equal(last.options.responseType, "arraybuffer");
+});
+
+test("RabbitAPI search maps its single result and serves its same-host audio URL", async function () {
+  const originalMode = config.musicApiMode;
+  const originalBase = config.apiBase;
+  config.musicApiMode = "rabbitapi";
+  config.apiBase = "https://rabbitapi.zone.id";
+  setRoutes(
+    {
+      match: function (url) { return url === "/api/play"; },
+      respond: async function (url, options) {
+        assert.deepEqual(options.params, { q: "udi udi" });
+        return {
+          data: {
+            status: true,
+            result: {
+              title: "Udi Udi",
+              videoId: "video-1",
+              duration: "2:36",
+              thumbnail: "https://rabbitapi.zone.id/media/cover.jpg",
+              url: "https://rabbitapi.zone.id/media/song.mp3",
+              author: { name: "Artist" }
+            }
+          }
+        };
+      }
+    },
+    {
+      match: function (url) { return url === "https://rabbitapi.zone.id/media/song.mp3"; },
+      respond: async function () { return { data: Buffer.from("audio"), headers: { "content-type": "audio/mpeg" } }; }
+    }
+  );
+  try {
+    const result = await musicApi.search("udi udi");
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.items[0], {
+      id: "video-1",
+      name: "Udi Udi",
+      artist: "Artist",
+      duration: "2:36",
+      thumbnail: "https://rabbitapi.zone.id/media/cover.jpg"
+    });
+    assert.equal(musicApi.buildDownloadUrl("video-1"), "https://rabbitapi.zone.id/media/song.mp3");
+    const downloaded = await musicApi.downloadAudioBuffer("video-1");
+    assert.equal(downloaded.ok, true);
+    assert.equal(downloaded.buffer.toString(), "audio");
+  } finally {
+    config.musicApiMode = originalMode;
+    config.apiBase = originalBase;
+  }
+});
+
+test("RabbitAPI search rejects media URLs on another origin", async function () {
+  const originalMode = config.musicApiMode;
+  const originalBase = config.apiBase;
+  config.musicApiMode = "rabbitapi";
+  config.apiBase = "https://rabbitapi.zone.id";
+  setRoutes({
+    match: function (url) { return url === "/api/play"; },
+    respond: async function () {
+      return { data: { status: true, result: { videoId: "unsafe", title: "Track", url: "https://other.example/song.mp3" } } };
+    }
+  });
+  try {
+    const result = await musicApi.search("track");
+    assert.deepEqual(result, { ok: true, items: [] });
+  } finally {
+    config.musicApiMode = originalMode;
+    config.apiBase = originalBase;
+  }
 });

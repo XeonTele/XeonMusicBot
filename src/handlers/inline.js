@@ -14,11 +14,15 @@ function toInlineResult(item, seenIds) {
   if (seenIds.has(resultId)) {
     return null;
   }
+  const audioUrl = musicApi.buildDownloadUrl(id);
+  if (!audioUrl) {
+    return null;
+  }
   seenIds.add(resultId);
   return {
     type: "audio",
     id: resultId,
-    audio_url: musicApi.buildDownloadUrl(id),
+    audio_url: audioUrl,
     title: trackLib.pickName(item),
     performer: trackLib.pickArtist(item)
   };

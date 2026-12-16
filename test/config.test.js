@@ -10,6 +10,7 @@ const KEYS = [
   "MINI_APP_PATH",
   "DOCS_PATH",
   "MUSIC_API_BASE",
+  "MUSIC_API_MODE",
   "COOLDOWN_MS",
   "MAX_CONCURRENT_DOWNLOADS",
   "MAX_AUDIO_MB",
@@ -47,6 +48,7 @@ test("defaults apply when nothing is set", function () {
   assert.equal(config.miniAppPath, "/app");
   assert.equal(config.docsPath, "/docs");
   assert.equal(config.apiBase, "https://musicapi-raihanrifat007.vercel.app");
+  assert.equal(config.musicApiMode, "standard");
   assert.equal(config.cooldownMs, 3000);
   assert.equal(config.maxConcurrentDownloads, 3);
   assert.equal(config.maxAudioBytes, 20 * 1048576);
@@ -84,6 +86,13 @@ test("urls and usernames are normalised", function () {
   assert.equal(loadConfig({ MUSIC_API_BASE: "https://api.test///" }).apiBase, "https://api.test");
   assert.equal(loadConfig({ PUBLIC_URL: "https://bot.test/" }).publicUrl, "https://bot.test");
   assert.equal(loadConfig({ BOT_USERNAME: "@abc_bot" }).botUsername, "abc_bot");
+  assert.equal(loadConfig({ MUSIC_API_MODE: "RABBITAPI" }).musicApiMode, "rabbitapi");
+});
+
+test("unknown music API modes fail with a configuration error", function () {
+  assert.throws(function () {
+    loadConfig({ MUSIC_API_MODE: "unknown" });
+  }, /MUSIC_API_MODE must be 'standard' or 'rabbitapi'/);
 });
 
 test("the profile sync switch understands common truthy and falsy values", function () {

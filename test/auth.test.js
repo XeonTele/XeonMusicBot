@@ -64,6 +64,8 @@ test("limiter blocks after max hits and recovers after the window", function () 
 });
 
 test("library sanitizer drops bad items, dedupes and caps sizes", function () {
+  const videoTrack = library.cleanItem({ id: "rC-kbRanJQ0", name: "Video track" });
+  assert.equal(videoTrack.id, "rC-kbRanJQ0");
   const clean = library.sanitizeLibrary({
     likes: [
       { id: "1", name: "A", artist: "B", thumbnail: "https://x.test/a.jpg", duration: "3:10" },

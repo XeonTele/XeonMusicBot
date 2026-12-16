@@ -41,6 +41,14 @@ function readPath(name, fallback) {
   return trimTrailingSlashes(raw);
 }
 
+function readMusicApiMode() {
+  const raw = (process.env.MUSIC_API_MODE || "standard").trim().toLowerCase();
+  if (raw !== "standard" && raw !== "rabbitapi") {
+    throw new Error("MUSIC_API_MODE must be 'standard' or 'rabbitapi'");
+  }
+  return raw;
+}
+
 const config = {
   botToken: process.env.BOT_TOKEN || "",
   botUsername: (process.env.BOT_USERNAME || "").replace(/^@/, ""),
@@ -57,6 +65,7 @@ const config = {
   miniAppPath: readPath("MINI_APP_PATH", "/app"),
   docsPath: readPath("DOCS_PATH", "/docs"),
   apiBase: trimTrailingSlashes(process.env.MUSIC_API_BASE || "https://musicapi-raihanrifat007.vercel.app/"),
+  musicApiMode: readMusicApiMode(),
   pageSize: constants.LIMITS.PAGE_SIZE,
   cooldownMs: Math.max(0, readInt("COOLDOWN_MS", constants.LIMITS.COOLDOWN_MS)),
   maxConcurrentDownloads: Math.max(1, readInt("MAX_CONCURRENT_DOWNLOADS", constants.LIMITS.MAX_CONCURRENT_DOWNLOADS)),
