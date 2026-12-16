@@ -1,0 +1,276 @@
+/* gooey-search-tabs.css — dependency-free vanilla port of gooey-search-tabs v0.2.0 (MIT, by anl331).
+ *
+ * Base rules are adapted from the original dist CSS; the animation rules below
+ * (expand/collapse fades, sliding indicator, bridge, responsive, reduced-motion)
+ * replace the Framer Motion runtime the React component uses. Pair with
+ * gooey-search-tabs.js. All colors are --gst-* variables — override them on
+ * the wrapper, :root, or .dark to theme the bar.
+ */
+.gooey-search-tabs-wrapper {
+  --gst-bg: #ffffff;
+  --gst-text: #374151;
+  --gst-input-text: #1f2937;
+  --gst-placeholder: #9ca3af;
+  --gst-shadow: 0 2px 8px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --gst-hover: rgba(0, 0, 0, 0.04);
+  --gst-focus-ring: #6366f1;
+  --gst-tab-indicator-bg: rgba(0, 0, 0, 0.06);
+  --gst-tab-active-text: #1f2937;
+  --gst-bridge-bg: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    sans-serif;
+}
+.gooey-search-tabs-bar {
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--gst-bg);
+  box-shadow: var(--gst-shadow);
+  padding: 0 4px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.gooey-search-tabs-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--gst-text);
+  cursor: pointer;
+  flex-shrink: 0;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s ease;
+}
+.gooey-search-tabs-trigger:hover {
+  background: var(--gst-hover);
+}
+.gooey-search-tabs-trigger:focus-visible {
+  outline: 2px solid var(--gst-focus-ring);
+  outline-offset: 2px;
+}
+.gooey-search-tabs-right-slot {
+  display: grid;
+  align-items: center;
+  justify-items: end;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 999px;
+  height: 44px;
+  background: var(--gst-bg);
+  box-shadow: var(--gst-shadow);
+  flex-shrink: 1;
+}
+.gooey-search-tabs-right-slot > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.gooey-search-tabs-tabs-content {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 44px;
+  padding: 4px;
+  /* Fade in/out is driven by [data-expanded] below (replaces AnimatePresence). */
+  opacity: 1;
+  transition: opacity 0.2s ease 0.205s;
+}
+.gooey-search-tabs-tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: var(--gst-text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.gooey-search-tabs-tab:hover {
+  background: var(--gst-hover);
+}
+.gooey-search-tabs-tab:focus-visible {
+  outline: 2px solid var(--gst-focus-ring);
+  outline-offset: -2px;
+}
+/* Sliding active-tab indicator (replaces Framer Motion layoutId). Positioned
+   by JS via transform/width; transition timing is set inline from the preset. */
+.gooey-search-tabs-tab-indicator {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  width: 0;
+  border-radius: 999px;
+  background: var(--gst-tab-indicator-bg);
+  z-index: 0;
+  pointer-events: none;
+  transition:
+    transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1),
+    width 0.5s cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 0.15s ease;
+}
+.gooey-search-tabs-tab-content {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.gooey-search-tabs-tab[aria-selected="true"] {
+  color: var(--gst-tab-active-text);
+}
+.gooey-search-tabs-tab-icon {
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  line-height: 0;
+}
+.gooey-search-tabs-close-content {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: transparent;
+  color: var(--gst-text);
+  cursor: pointer;
+  border-radius: 999px;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  justify-self: end;
+  background-clip: content-box;
+  padding: 4px;
+  transition: background 0.15s ease, opacity 0.2s ease 0.205s;
+}
+.gooey-search-tabs-close-content:hover {
+  background: var(--gst-hover);
+  background-clip: content-box;
+}
+.gooey-search-tabs-close-content:focus-visible {
+  outline: 2px solid var(--gst-focus-ring);
+  outline-offset: 2px;
+}
+.gooey-search-tabs-input-wrapper {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  width: 0;
+  opacity: 0;
+  transition: opacity 0.08s ease;
+}
+.gooey-search-tabs-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--gst-input-text);
+  outline: none;
+  padding: 8px 0 8px 12px;
+}
+.gooey-search-tabs-input::placeholder {
+  color: var(--gst-placeholder);
+}
+.gooey-search-tabs-wrapper[data-gooey] .gooey-search-tabs-bar,
+.gooey-search-tabs-wrapper[data-gooey] .gooey-search-tabs-right-slot {
+  box-shadow: none;
+}
+.gooey-search-tabs-bridge {
+  background: var(--gst-bridge-bg);
+  align-self: center;
+  flex-shrink: 0;
+}
+.gooey-search-tabs-wrapper[data-theme="dark"] {
+  --gst-bg: #1e1e1e;
+  --gst-text: #d1d5db;
+  --gst-input-text: #e5e7eb;
+  --gst-placeholder: #6b7280;
+  --gst-shadow: 0 2px 8px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.2);
+  --gst-hover: rgba(255, 255, 255, 0.08);
+  --gst-focus-ring: #818cf8;
+  --gst-tab-indicator-bg: rgba(255, 255, 255, 0.1);
+  --gst-tab-active-text: #f3f4f6;
+  --gst-bridge-bg: #1e1e1e;
+}
+
+/* ---- Expand / collapse cross-fade (mirrors the React timings) ---- */
+/* Expanded: tabs fade out fast, close fades in after the morph settles. */
+.gooey-search-tabs-wrapper[data-expanded="true"] .gooey-search-tabs-tabs-content {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.1s ease 0s;
+}
+.gooey-search-tabs-wrapper[data-expanded="true"] .gooey-search-tabs-close-content {
+  opacity: 1;
+  pointer-events: auto;
+}
+/* Collapsed: close fades out fast, tabs fade back in after the morph settles. */
+.gooey-search-tabs-wrapper[data-expanded="false"] .gooey-search-tabs-close-content {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.1s ease 0s, background 0.15s ease;
+}
+/* No-tabs close slot: mounted only while expanded (JS toggles .gst-visible). */
+.gooey-search-tabs-close-slot {
+  opacity: 0;
+  width: 0;
+  transition: opacity 0.15s ease, width 0.15s ease;
+}
+.gooey-search-tabs-close-slot.gst-visible {
+  opacity: 1;
+  width: 44px;
+}
+
+/* ---- Responsive: never overflow a narrow parent; stop iOS input zoom ---- */
+@media only screen and (max-width: 600px) {
+  .gooey-search-tabs-wrapper {
+    width: 100%;
+  }
+  .gooey-search-tabs-tabs-content {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .gooey-search-tabs-tabs-content::-webkit-scrollbar {
+    display: none;
+  }
+  .gooey-search-tabs-input {
+    font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gooey-search-tabs-wrapper *,
+  .gooey-search-tabs-wrapper *::before,
+  .gooey-search-tabs-wrapper *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+}
