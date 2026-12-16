@@ -63,16 +63,16 @@ Mini App (v2.2.0) — soft UI with a floating glass header and floating action b
 
 ## Overview
 
-**MusifyBot** is a Telegram bot plus a Mini App and a public docs page, all served by one Express process on Node 18+ with no build step and an optional MongoDB for queue/playlist persistence. It talks to one music API (`MUSIC_API_BASE`, default `https://musicapi-raihanrifat007.vercel.app`) for search, lyrics, download, trending, and recommendations, and delivers audio to the chat as a named buffer with real title, performer, and an `Artist - Title` filename.
+**MusifyBot** is a Telegram bot plus a Mini App and a public docs page, all served by one Express process on Node 20.19+ with no build step and an optional MongoDB for queue/playlist persistence. It talks to one music API (`MUSIC_API_BASE`, default `https://musicapi-raihanrifat007.vercel.app`) for search, lyrics, download, trending, and recommendations, and delivers audio to the chat as a named buffer with real title, performer, and an `Artist - Title` filename.
 
 ### Project Highlights
 
 | Fact | Detail |
 |:---|:---|
-| Runtime | Node.js 18+, CommonJS, no build step |
+| Runtime | Node.js 20.19+, CommonJS, no build step |
 | State | In memory, plus one JSON file for user data (`DATA_DIR/musify-data.json`); queues and saved playlists also persist to MongoDB when `MONGODB_URI` is set, and are restored on startup |
 | Music source | Five endpoints of one music API — see [Music API contract](#music-api-contract) |
-| Tests | Built-in `node:test` runner, 19 test files, no test dependencies; CI on Node 18, 20, 22 |
+| Tests | Built-in `node:test` runner, 19 test files, no test dependencies; CI on Node 20, 22 |
 | Deploy target | Render (Docker or Blueprint), works on any host that runs Node and exposes HTTPS |
 
 ## Features
@@ -426,7 +426,7 @@ Fixed limits live in `src/constants/index.js`:
 
 ### Requirements
 
-- Node.js 18+
+- Node.js 20.19+
 - npm
 - Git
 
